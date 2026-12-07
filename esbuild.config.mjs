@@ -38,6 +38,8 @@ const context = await esbuild.context({
 	logLevel: "info",
 	sourcemap: prod ? false : "inline",
 	treeShaking: true,
+	// Bundle the report font into main.js
+	loader: { ".woff2": "dataurl" },
 	outfile: "main.js",
 	minify: prod,
 });
@@ -49,7 +51,8 @@ if (prod) {
 		"node_modules/pdfjs-dist/build/pdf.worker.min.js",
 		"pdf.worker.min.js"
 	);
-	console.log("Copied PDF.js worker file");
+	copyFileSync("src/styles.css", "styles.css");
+	console.log("Copied PDF.js worker file and styles.css");
 	process.exit(0);
 } else {
 	await context.watch();
@@ -58,5 +61,6 @@ if (prod) {
 		"node_modules/pdfjs-dist/build/pdf.worker.min.js",
 		"pdf.worker.min.js"
 	);
-	console.log("Copied PDF.js worker file");
+	copyFileSync("src/styles.css", "styles.css");
+	console.log("Copied PDF.js worker file and styles.css");
 }

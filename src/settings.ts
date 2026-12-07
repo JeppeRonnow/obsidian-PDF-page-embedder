@@ -1,20 +1,56 @@
 import { App, PluginSettingTab, Setting } from "obsidian";
 import PDFPageEmbedderPlugin from "./main";
 
+/** Options for "Export note as report PDF", remembered between exports. */
+export interface ReportExportOptions {
+	titleBlock: boolean;
+	numberedHeadings: boolean;
+	toc: boolean;
+	captions: boolean;
+	pageNumbers: boolean;
+	paper: "A4" | "Letter";
+	fontSize: 10 | 11 | 12;
+	font: "modern" | "classic" | "charter";
+	/** Markdown horizontal rules (---) start a new page instead of drawing a line. */
+	hrPageBreak: boolean;
+	openAfterExport: boolean;
+}
+
+export const DEFAULT_EXPORT_OPTIONS: ReportExportOptions = {
+	titleBlock: true,
+	numberedHeadings: true,
+	toc: false,
+	captions: true,
+	pageNumbers: true,
+	paper: "A4",
+	fontSize: 11,
+	font: "modern",
+	hrPageBreak: true,
+	openAfterExport: true,
+};
+
 export interface PDFPageEmbedderSettings {
+	exportDefaults: ReportExportOptions;
 	useNativeViewer: boolean;
 	showPageNumber: boolean;
+	/** Invisible pdf.js text layer so embed text can be selected and copied. */
+	selectableText: boolean;
 	openAtPage: boolean;
 	enableHoverAnimation: boolean;
 	renderQuality: "low" | "medium" | "high";
+	/** Point pdf-page blocks at a PDF's new name when it's renamed or moved. */
+	updateEmbedsOnRename: boolean;
 }
 
 export const DEFAULT_SETTINGS: PDFPageEmbedderSettings = {
+	exportDefaults: { ...DEFAULT_EXPORT_OPTIONS },
 	useNativeViewer: false,
 	showPageNumber: false,
+	selectableText: true,
 	openAtPage: true,
 	enableHoverAnimation: false,
 	renderQuality: "medium",
+	updateEmbedsOnRename: true,
 };
 
 export class PDFPageEmbedderSettingTab extends PluginSettingTab {
@@ -27,89 +63,162 @@ export class PDFPageEmbedderSettingTab extends PluginSettingTab {
 
 	display(): void {
 		const { containerEl } = this;
-
+		const settings = this.plugin.settings;
 		containerEl.empty();
 
-		new Setting(containerEl).setHeading().setName("PDF page embedder settings");
+		// Settings that change how embeds look re-render them; the rest save quietly
+		const saveAndRerender = () => this.plugin.saveSettings();
+		const save = () => this.plugin.saveSettingsQuietly();
 
-		new Setting(containerEl)
-			.setName("Use Obsidian native PDF viewer")
-			.setDesc(
-				"Generate standard Obsidian links instead of custom code blocks for better compatibility.",
-			)
-			.addToggle((toggle) =>
-				toggle
-					.setValue(this.plugin.settings.useNativeViewer)
-					.onChange(async (value) => {
-						this.plugin.settings.useNativeViewer = value;
-						await this.plugin.saveSettings();
-					}),
-			);
+		// --- Embeds -------------------------------------------------
+		new Setting(containerEl).setName("Embeds").setHeading();
 
-		// Show page number under page embeds setting
-		new Setting(containerEl)
-			.setName("Show page number under page embeds")
-			.setDesc(
-				"Display the page number below each embedded PDF page for easier reference.",
-			)
-			.addToggle((toggle) =>
-				toggle
-					.setValue(this.plugin.settings.showPageNumber)
-					.onChange(async (value) => {
-						this.plugin.settings.showPageNumber = value;
-						await this.plugin.saveSettings();
-					}),
-			);
-
-		// open pdf on that page when clicking the embed
-		new Setting(containerEl)
-			.setName("Open PDF at page when double clicking embed")
-			.setDesc(
-				"When double clicking on the embedded PDF page, open the PDF viewer at that specific page.",
-			)
-			.addToggle((toggle) =>
-				toggle
-					.setValue(this.plugin.settings.openAtPage)
-					.onChange(async (value) => {
-						this.plugin.settings.openAtPage = value;
-						await this.plugin.saveSettings();
-					}),
-			);
-
-		// Enable hover animation setting
-		new Setting(containerEl)
-			.setName("Enable hover animation")
-			.setDesc(
-				"Show a subtle animation effect when hovering over embedded PDF pages (when double-click to open is enabled).",
-			)
-			.addToggle((toggle) =>
-				toggle
-					.setValue(this.plugin.settings.enableHoverAnimation)
-					.onChange(async (value) => {
-						this.plugin.settings.enableHoverAnimation = value;
-						await this.plugin.saveSettings();
-					}),
-			);
-
-		// Render quality setting
 		new Setting(containerEl)
 			.setName("Render quality")
 			.setDesc(
-				"Controls the internal resolution of the renderer, not the display size of the embed. Low (2.0x) is standard retina. Medium (3.0x) is high quality. High (4.0x) is ultra quality.",
+				"Resolution pages are drawn at, not their size in the note. Higher is sharper but uses more memory.",
 			)
 			.addDropdown((dropdown) =>
 				dropdown
-					.addOption("low", "Low (2.0x)")
-					.addOption("medium", "Medium (3.0x)")
-					.addOption("high", "High (4.0x)")
-					.setValue(this.plugin.settings.renderQuality)
+					.addOption("low", "Low (2×)")
+					.addOption("medium", "Medium (3×)")
+					.addOption("high", "High (4×)")
+					.setValue(settings.renderQuality)
 					.onChange(async (value) => {
-						this.plugin.settings.renderQuality = value as
-							| "low"
-							| "medium"
-							| "high";
-						await this.plugin.saveSettings();
+						settings.renderQuality = value as "low" | "medium" | "high";
+						await saveAndRerender();
 					}),
+			);
+
+		new Setting(containerEl)
+			.setName("Selectable text")
+			.setDesc(
+				"Drag across an embedded page to select its text and copy it. Scanned PDFs have no text to select.",
+			)
+			.addToggle((toggle) =>
+				toggle.setValue(settings.selectableText).onChange(async (value) => {
+					settings.selectableText = value;
+					await saveAndRerender();
+				}),
+			);
+
+		new Setting(containerEl)
+			.setName("Show page number")
+			.setDesc("Show \"Page N\" under each embedded page.")
+			.addToggle((toggle) =>
+				toggle.setValue(settings.showPageNumber).onChange(async (value) => {
+					settings.showPageNumber = value;
+					await saveAndRerender();
+				}),
+			);
+
+		// --- Clicking -----------------------------------------------
+		new Setting(containerEl).setName("Clicking").setHeading();
+
+		new Setting(containerEl)
+			.setName("Double-click opens the PDF")
+			.setDesc("Open the PDF at that page when you double-click an embed.")
+			.addToggle((toggle) =>
+				toggle.setValue(settings.openAtPage).onChange(async (value) => {
+					settings.openAtPage = value;
+					await saveAndRerender();
+					this.display(); // show or hide the hover setting
+				}),
+			);
+
+		if (settings.openAtPage) {
+			new Setting(containerEl)
+				.setName("Hover animation")
+				.setDesc("Fade embeds slightly on hover to show they can be opened.")
+				.addToggle((toggle) =>
+					toggle.setValue(settings.enableHoverAnimation).onChange(async (value) => {
+						settings.enableHoverAnimation = value;
+						await saveAndRerender();
+					}),
+				);
+		}
+
+		// --- Inserting ----------------------------------------------
+		new Setting(containerEl).setName("Inserting").setHeading();
+
+		new Setting(containerEl)
+			.setName("Insert as")
+			.setDesc(
+				"Plugin embeds support width, rotation, alignment, text selection and the report export. Obsidian embeds work without this plugin.",
+			)
+			.addDropdown((dropdown) =>
+				dropdown
+					.addOption("plugin", "Plugin embeds (pdf-page blocks)")
+					.addOption("native", "Obsidian embeds (![[file.pdf#page=N]])")
+					.setValue(settings.useNativeViewer ? "native" : "plugin")
+					.onChange(async (value) => {
+						settings.useNativeViewer = value === "native";
+						await save();
+					}),
+			);
+
+		new Setting(containerEl)
+			.setName("Update embeds when a PDF is renamed")
+			.setDesc(
+				"Obsidian updates normal links when you rename or move a file, but not pdf-page blocks. This keeps them working.",
+			)
+			.addToggle((toggle) =>
+				toggle.setValue(settings.updateEmbedsOnRename).onChange(async (value) => {
+					settings.updateEmbedsOnRename = value;
+					await save();
+				}),
+			);
+
+		// --- Report export ------------------------------------------
+		new Setting(containerEl)
+			.setName("Report export")
+			.setDesc("Defaults for \"Export note as report PDF\". The export dialog also remembers your last choices.")
+			.setHeading();
+
+		const exportDefaults = settings.exportDefaults;
+		new Setting(containerEl).setName("Font").addDropdown((dropdown) =>
+			dropdown
+				.addOption("modern", "Modern (Libertinus, sans headings)")
+				.addOption("classic", "Classic LaTeX (Latin Modern)")
+				.addOption("charter", "Charter")
+				.setValue(exportDefaults.font)
+				.onChange(async (value) => {
+					exportDefaults.font = value as ReportExportOptions["font"];
+					await save();
+				}),
+		);
+
+		new Setting(containerEl).setName("Paper").addDropdown((dropdown) =>
+			dropdown
+				.addOption("A4", "A4")
+				.addOption("Letter", "Letter")
+				.setValue(exportDefaults.paper)
+				.onChange(async (value) => {
+					exportDefaults.paper = value as "A4" | "Letter";
+					await save();
+				}),
+		);
+
+		new Setting(containerEl).setName("Font size").addDropdown((dropdown) =>
+			dropdown
+				.addOption("10", "10 pt")
+				.addOption("11", "11 pt")
+				.addOption("12", "12 pt")
+				.setValue(String(exportDefaults.fontSize))
+				.onChange(async (value) => {
+					exportDefaults.fontSize = Number(value) as 10 | 11 | 12;
+					await save();
+				}),
+		);
+
+		new Setting(containerEl)
+			.setName("--- starts a new page")
+			.setDesc("Otherwise it's a horizontal line. \\newpage on its own line always starts a new page.")
+			.addToggle((toggle) =>
+				toggle.setValue(exportDefaults.hrPageBreak).onChange(async (value) => {
+					exportDefaults.hrPageBreak = value;
+					await save();
+				}),
 			);
 	}
 }
