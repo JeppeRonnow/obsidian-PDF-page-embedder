@@ -224,7 +224,7 @@ class BrokenLinkModal extends SuggestModal<string> {
 	}
 
 	renderSuggestion(name: string, el: HTMLElement) {
-		el.createEl("div", { text: name });
+		el.createDiv({ text: name });
 		el.createEl("small", { text: "Not found in the vault", cls: "pdf-selector-path" });
 	}
 

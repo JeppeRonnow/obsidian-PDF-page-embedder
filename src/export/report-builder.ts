@@ -64,7 +64,7 @@ function getRemote(): {
 function getPrintToPdf(): PrintToPdf | null {
 	const contents = getRemote()?.getCurrentWebContents?.();
 	if (!contents?.printToPDF) return null;
-	return contents.printToPDF.bind(contents) as PrintToPdf;
+	return contents.printToPDF.bind(contents);
 }
 
 /**
@@ -338,14 +338,7 @@ export class Report {
 		// theme's (dark) colour unless overridden inline for the print
 		const html = document.documentElement;
 		const body = document.body;
-		const previous = [
-			html.style.getPropertyValue("background"),
-			html.style.getPropertyPriority("background"),
-			body.style.getPropertyValue("background"),
-			body.style.getPropertyPriority("background"),
-		];
-		html.style.setProperty("background", "#fff", "important");
-		body.style.setProperty("background", "#fff", "important");
+		html.addClass("pdf-report-printing-html");
 		body.addClass("pdf-report-printing");
 		const restoreWindowBackground = whitenWindowBackground();
 		try {
@@ -365,8 +358,7 @@ export class Report {
 		} finally {
 			body.removeClass("pdf-report-printing");
 			restoreWindowBackground();
-			html.style.setProperty("background", previous[0], previous[1]);
-			body.style.setProperty("background", previous[2], previous[3]);
+			html.removeClass("pdf-report-printing-html");
 		}
 	}
 

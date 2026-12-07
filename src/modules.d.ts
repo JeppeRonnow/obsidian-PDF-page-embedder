@@ -4,8 +4,3 @@ declare module "*.woff2" {
 	export default dataUrl;
 }
 
-// PDF.js worker source, bundled as text by esbuild.config.mjs
-declare module "pdf-worker-source" {
-	const source: string;
-	export default source;
-}

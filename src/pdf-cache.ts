@@ -1,4 +1,4 @@
-import { PDFDocumentProxy } from "pdfjs-dist";
+import { PDFDocumentProxy } from "./pdfjs";
 
 export class PDFCache {
 	private cache: Map<
@@ -12,11 +12,11 @@ export class PDFCache {
 	> = new Map();
 	private pending: Map<string, Promise<PDFDocumentProxy>> = new Map();
 	private maxCacheSize = 3; // Only keep 3 PDFs in memory max
-	private cleanupInterval: ReturnType<typeof setInterval> | null = null;
+	private cleanupInterval: number | null = null;
 
 	constructor() {
 		// Run cleanup every 30 seconds
-		this.cleanupInterval = setInterval(
+		this.cleanupInterval = window.setInterval(
 			() => this.cleanupOldEntries(),
 			30000,
 		);
@@ -120,7 +120,7 @@ export class PDFCache {
 
 	clear() {
 		if (this.cleanupInterval) {
-			clearInterval(this.cleanupInterval);
+			window.clearInterval(this.cleanupInterval);
 			this.cleanupInterval = null;
 		}
 

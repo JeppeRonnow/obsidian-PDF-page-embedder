@@ -10,8 +10,13 @@ import {
 } from "obsidian";
 import { PDFCache } from "./pdf-cache";
 import { PDFPageEmbedderSettings } from "./settings";
-import * as pdfjsLib from "pdfjs-dist";
-import { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
+import {
+	PDFDocumentProxy,
+	PDFPageProxy,
+	RenderTask,
+	TextLayerTask,
+	renderTextLayer,
+} from "./pdfjs";
 import PDFPageEmbedderPlugin from "./main";
 import { getPdf, getPageText } from "./pdf-loader";
 import { replacePageInBlock } from "./embed-blocks";
@@ -34,7 +39,7 @@ export class PDFPageRenderer extends MarkdownRenderChild {
 	canvas: HTMLCanvasElement | null = null;
 	settingsChangeHandler: (() => void) | null = null;
 	/** Invisible, selectable text over the canvas (pdf.js text layer). */
-	private textLayerTask: ReturnType<typeof pdfjsLib.renderTextLayer> | null = null;
+	private textLayerTask: TextLayerTask | null = null;
 	private textLayerResize: ResizeObserver | null = null;
 	/** Resolves once the first render has finished or failed (used by export). */
 	ready: Promise<void>;
@@ -135,56 +140,28 @@ export class PDFPageRenderer extends MarkdownRenderChild {
 			container.empty();
 			container.addClass("pdf-page-embed-container");
 
-			// Apply alignment to container
-			if (this.alignment === "center") {
-				container.setCssProps({ "text-align": "center" });
-			} else if (this.alignment === "right") {
-				container.setCssProps({ "text-align": "right" });
-			} else {
-				container.setCssProps({ "text-align": "left" });
-			}
+			// Alignment
+			const align = ["center", "right"].includes(this.alignment) ? this.alignment : "left";
+			container.removeClass("pdf-page-align-left", "pdf-page-align-center", "pdf-page-align-right");
+			container.addClass(`pdf-page-align-${align}`);
 
 			// Get the specific page
 			const page = await pdf.getPage(pageNumber);
 
 			// Create wrapper for the canvas
-			const canvasWrapper = container.createEl("div", {
+			const canvasWrapper = container.createDiv({
 				cls: "pdf-page-canvas-wrapper",
 			});
 
-			// Apply custom width to wrapper if specified
+			// Custom width (defaults to the full width in CSS)
 			if (this.width) {
-				canvasWrapper.setCssProps({ width: this.width });
-			} else {
-				// Default: fill container width
-				canvasWrapper.setCssProps({ width: "100%" });
+				canvasWrapper.setCssProps({ "--pdf-embed-width": this.width });
 			}
-			canvasWrapper.setCssProps({ display: "inline-block" });
 
-			// Add click handler to open PDF in native viewer (if enabled)
+			// Double-click opens the PDF at this page (if enabled)
 			if (this.settings.openAtPage) {
-				canvasWrapper.setCssProps({ cursor: "pointer" });
-
-				// Only add transition and hover effects if animations are enabled
-				if (this.settings.enableHoverAnimation) {
-					canvasWrapper.setCssProps({
-						transition: "opacity 0.2s, transform 0.2s",
-					});
-
-					// Add hover effect
-					canvasWrapper.addEventListener("mouseenter", () => {
-						canvasWrapper.setCssProps({
-							opacity: "0.85",
-							transform: "scale(0.99)",
-						});
-					});
-					canvasWrapper.addEventListener("mouseleave", () => {
-						canvasWrapper.setCssProps({
-							opacity: "1",
-							transform: "scale(1)",
-						});
-					});
-				}
+				canvasWrapper.addClass("pdf-page-clickable");
+				canvasWrapper.toggleClass("pdf-page-hover", this.settings.enableHoverAnimation);
 
 				canvasWrapper.addEventListener("dblclick", () => {
 					// Double-clicking a word selects it; don't also open the PDF
@@ -204,15 +181,8 @@ export class PDFPageRenderer extends MarkdownRenderChild {
 			});
 
 			// Create canvas for rendering
-			this.canvas = canvasWrapper.createEl("canvas");
-			this.canvas.addClass("pdf-page-canvas");
-
-			// Make canvas responsive with CSS - always fill wrapper
-			this.canvas.setCssProps({
-				width: "100%",
-				height: "auto",
-				display: "block",
-			});
+			// Sized by CSS to fill the wrapper
+			this.canvas = canvasWrapper.createEl("canvas", { cls: "pdf-page-canvas" });
 
 			// Get viewport - render at a consistent high resolution
 			// CSS will scale it down to fit the container
@@ -267,16 +237,9 @@ export class PDFPageRenderer extends MarkdownRenderChild {
 
 			// Add page number display if enabled
 			if (this.settings.showPageNumber) {
-				const pageNumberEl = container.createEl("div", {
+				container.createDiv({
 					cls: "pdf-page-number",
 					text: `Page ${pageNumber}`,
-				});
-				pageNumberEl.setCssProps({
-					"text-align": "center",
-					"margin-top": "1px",
-					"margin-bottom": "3px",
-					"font-size": "0.9em",
-					color: "var(--text-muted)",
 				});
 			}
 		} catch (error) {
@@ -305,7 +268,9 @@ export class PDFPageRenderer extends MarkdownRenderChild {
 
 		const updateScale = () => {
 			const width = this.canvas?.clientWidth ?? 0;
-			wrapper.setCssProps({ "--scale-factor": String(width / viewport.width) });
+			const scale = String(width / viewport.width);
+			// PDF.js 3 and 4 use --scale-factor, PDF.js 5 --total-scale-factor
+			wrapper.setCssProps({ "--scale-factor": scale, "--total-scale-factor": scale });
 		};
 		updateScale();
 		this.textLayerResize = new ResizeObserver(updateScale);
@@ -316,11 +281,10 @@ export class PDFPageRenderer extends MarkdownRenderChild {
 		layer.addEventListener("mousedown", (event) => event.stopPropagation());
 
 		const textContent = await page.getTextContent();
-		this.textLayerTask = pdfjsLib.renderTextLayer({
+		this.textLayerTask = await renderTextLayer({
 			textContentSource: textContent,
 			container: layer,
 			viewport,
-			textDivs: [],
 		});
 		await this.textLayerTask.promise;
 	}
@@ -413,7 +377,7 @@ export class PDFPageRenderer extends MarkdownRenderChild {
 	renderError(message: string) {
 		this.containerEl.empty();
 		this.containerEl.addClass("pdf-page-embed-error");
-		this.containerEl.createEl("div", {
+		this.containerEl.createDiv({
 			cls: "pdf-error-message",
 			text: message,
 		});

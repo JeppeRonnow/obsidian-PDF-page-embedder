@@ -1,28 +1,6 @@
 import { TFile } from "obsidian";
-import * as pdfjsLib from "pdfjs-dist";
-import { PDFDocumentProxy } from "pdfjs-dist";
+import { PDFDocumentProxy, openPdf } from "./pdfjs";
 import type PDFPageEmbedderPlugin from "./main";
-import workerSource from "pdf-worker-source";
-
-/**
- * Start the PDF.js worker from the copy bundled into main.js (once).
- * Obsidian installs only main.js, manifest.json and styles.css, so the
- * worker can't be a separate file.
- */
-export function ensureWorker(plugin: PDFPageEmbedderPlugin): Promise<void> {
-	if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
-		const blob = new Blob([workerSource], { type: "application/javascript" });
-		const blobUrl = URL.createObjectURL(blob);
-		plugin.workerBlobUrl = blobUrl;
-		pdfjsLib.GlobalWorkerOptions.workerSrc = blobUrl;
-	}
-	return Promise.resolve();
-}
-
-/** Reset worker state (called on plugin unload). */
-export function resetWorker() {
-	pdfjsLib.GlobalWorkerOptions.workerSrc = "";
-}
 
 /**
  * Get a (cached) PDF document. The caller MUST call
@@ -32,10 +10,9 @@ export async function getPdf(
 	plugin: PDFPageEmbedderPlugin,
 	file: TFile,
 ): Promise<PDFDocumentProxy> {
-	await ensureWorker(plugin);
 	return plugin.pdfCache.get(file.path, async () => {
 		const arrayBuffer = await plugin.app.vault.readBinary(file);
-		return await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+		return await openPdf(new Uint8Array(arrayBuffer));
 	});
 }
 

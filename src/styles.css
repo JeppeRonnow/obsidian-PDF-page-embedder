@@ -54,6 +54,7 @@
 	display: block;
 	width: 100%;
 	height: auto;
+	aspect-ratio: var(--thumb-aspect, 1 / 1.414);
 	background-color: white;
 	box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15);
 }
@@ -160,6 +161,8 @@
 
 .pdf-report-preview-page {
 	display: block;
+	width: var(--page-width, auto);
+	height: var(--page-height, auto);
 	background: white;
 	box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
 }
@@ -381,7 +384,7 @@
 .pdf-report-root .frontmatter-container,
 .pdf-report-root .metadata-container,
 .pdf-report-root .pdf-page-number {
-	display: none !important;
+	display: none;
 }
 
 /* Links */
@@ -559,6 +562,12 @@
 	border: none;
 }
 
+/* The page margins are painted with the root background while printing */
+html.pdf-report-printing-html,
+html.pdf-report-printing-html body.pdf-report-printing {
+	background: #fff;
+}
+
 /* While printing: show only the report, on plain white pages */
 @media print {
 	html,
@@ -624,8 +633,49 @@
 /* Selectable text over embedded pages (pdf.js text layer)             */
 /* Adapted from pdfjs-dist/web/pdf_viewer.css (Apache-2.0)             */
 /* ------------------------------------------------------------------ */
+.pdf-page-embed-container.pdf-page-align-left {
+	text-align: left;
+}
+
+.pdf-page-embed-container.pdf-page-align-center {
+	text-align: center;
+}
+
+.pdf-page-embed-container.pdf-page-align-right {
+	text-align: right;
+}
+
 .pdf-page-canvas-wrapper {
 	position: relative;
+	display: inline-block;
+	width: var(--pdf-embed-width, 100%);
+}
+
+.pdf-page-canvas {
+	display: block;
+	width: 100%;
+	height: auto;
+}
+
+.pdf-page-canvas-wrapper.pdf-page-clickable {
+	cursor: pointer;
+}
+
+.pdf-page-canvas-wrapper.pdf-page-hover {
+	transition: opacity 0.2s, transform 0.2s;
+}
+
+.pdf-page-canvas-wrapper.pdf-page-hover:hover {
+	opacity: 0.85;
+	transform: scale(0.99);
+}
+
+.pdf-page-number {
+	text-align: center;
+	margin-top: 1px;
+	margin-bottom: 3px;
+	font-size: 0.9em;
+	color: var(--text-muted);
 }
 
 .pdf-page-text-layer {
@@ -643,7 +693,15 @@
 	z-index: 2;
 }
 
+.pdf-page-text-layer {
+	--min-font-size: 1;
+	--text-scale-factor: calc(var(--total-scale-factor, var(--scale-factor)) * var(--min-font-size));
+	--min-font-size-inv: calc(1 / var(--min-font-size));
+}
+
 .pdf-page-text-layer :is(span, br) {
+	font-size: calc(var(--text-scale-factor) * var(--font-height, 0px));
+	transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1)) scale(var(--min-font-size-inv));
 	color: transparent;
 	position: absolute;
 	white-space: pre;

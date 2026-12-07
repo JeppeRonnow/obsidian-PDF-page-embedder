@@ -29,7 +29,7 @@ export class PDFSelectorModal extends SuggestModal<TFile> {
 	}
 
 	renderSuggestion(file: TFile, el: HTMLElement) {
-		el.createEl("div", { text: file.name });
+		el.createDiv({ text: file.name });
 		el.createEl("small", {
 			text: file.path,
 			cls: "pdf-selector-path",

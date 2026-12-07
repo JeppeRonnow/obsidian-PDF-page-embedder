@@ -38,38 +38,40 @@ const HEADING_FAMILY: Record<ReportFont, string> = {
 	charter: "Report XCharter",
 };
 
-const FONT_STYLE_ID = "pdf-report-fonts";
+type FontDef = [family: string, src: string, weight: string, style: string];
 
-function fontFace(family: string, src: string, weight: string, style: string): string {
-	return `@font-face {
-	font-family: "${family}";
-	src: url("${src}") format("woff2");
-	font-weight: ${weight};
-	font-style: ${style};
-}`;
+const FONT_DEFS: FontDef[] = [
+	["Latin Modern Roman", lmRegular, "normal", "normal"],
+	["Latin Modern Roman", lmBold, "bold", "normal"],
+	["Latin Modern Roman", lmItalic, "normal", "italic"],
+	["Latin Modern Roman", lmBoldItalic, "bold", "italic"],
+	["Report Libertinus Serif", libRegular, "normal", "normal"],
+	["Report Libertinus Serif", libBold, "bold", "normal"],
+	["Report Libertinus Serif", libItalic, "normal", "italic"],
+	["Report Libertinus Serif", libBoldItalic, "bold", "italic"],
+	["Report Libertinus Sans", libSansBold, "bold", "normal"],
+	["Report XCharter", xcRegular, "normal", "normal"],
+	["Report XCharter", xcBold, "bold", "normal"],
+	["Report XCharter", xcItalic, "normal", "italic"],
+	["Report XCharter", xcBoldItalic, "bold", "italic"],
+];
+
+let registered: FontFace[] | null = null;
+
+/** Register the report fonts with the document (once). */
+export function registerReportFonts() {
+	if (registered) return;
+	registered = FONT_DEFS.map(([family, src, weight, style]) => {
+		const face = new FontFace(family, `url("${src}") format("woff2")`, { weight, style });
+		document.fonts.add(face);
+		return face;
+	});
 }
 
-/** Add all report fonts to the document (no-op if already there). */
-export function injectReportFonts(): HTMLStyleElement {
-	const existing = document.getElementById(FONT_STYLE_ID);
-	if (existing instanceof HTMLStyleElement) return existing;
-	const style = document.head.createEl("style", { attr: { id: FONT_STYLE_ID } });
-	style.textContent = [
-		fontFace("Latin Modern Roman", lmRegular, "normal", "normal"),
-		fontFace("Latin Modern Roman", lmBold, "bold", "normal"),
-		fontFace("Latin Modern Roman", lmItalic, "normal", "italic"),
-		fontFace("Latin Modern Roman", lmBoldItalic, "bold", "italic"),
-		fontFace("Report Libertinus Serif", libRegular, "normal", "normal"),
-		fontFace("Report Libertinus Serif", libBold, "bold", "normal"),
-		fontFace("Report Libertinus Serif", libItalic, "normal", "italic"),
-		fontFace("Report Libertinus Serif", libBoldItalic, "bold", "italic"),
-		fontFace("Report Libertinus Sans", libSansBold, "bold", "normal"),
-		fontFace("Report XCharter", xcRegular, "normal", "normal"),
-		fontFace("Report XCharter", xcBold, "bold", "normal"),
-		fontFace("Report XCharter", xcItalic, "normal", "italic"),
-		fontFace("Report XCharter", xcBoldItalic, "bold", "italic"),
-	].join("\n");
-	return style;
+/** Remove the report fonts again (plugin unload). */
+export function unregisterReportFonts() {
+	for (const face of registered ?? []) document.fonts.delete(face);
+	registered = null;
 }
 
 /**
@@ -77,6 +79,7 @@ export function injectReportFonts(): HTMLStyleElement {
  * PDF isn't typeset in a fallback font.
  */
 export async function loadReportFonts(font: ReportFont): Promise<void> {
+	registerReportFonts();
 	const body = BODY_FAMILY[font];
 	const heading = HEADING_FAMILY[font];
 	try {
