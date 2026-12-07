@@ -125,7 +125,7 @@ class RecentNoteModal extends SuggestModal<TFile> {
 	}
 
 	renderSuggestion(note: TFile, el: HTMLElement) {
-		el.createEl("div", { text: note.basename });
+		el.createDiv({ text: note.basename });
 		const isOpen = findOpenView(this.plugin, note) !== null;
 		el.createEl("small", {
 			text: isOpen ? `${note.path} · open, inserts at cursor` : `${note.path} · adds to end of note`,

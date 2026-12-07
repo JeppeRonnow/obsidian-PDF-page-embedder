@@ -9,13 +9,11 @@ import {
 	debounce,
 	normalizePath,
 } from "obsidian";
-import * as pdfjsLib from "pdfjs-dist";
-import { PDFDocumentProxy } from "pdfjs-dist";
+import { PDFDocumentProxy, openPdf } from "../pdfjs";
 import type PDFPageEmbedderPlugin from "../main";
 import type { ReportExportOptions } from "../settings";
-import { ensureWorker } from "../pdf-loader";
 import { Report, ReportMeta, defaultMeta } from "./report-builder";
-import { REPORT_FONTS, ReportFont, injectReportFonts, loadReportFonts } from "./fonts";
+import { REPORT_FONTS, ReportFont, loadReportFonts, registerReportFonts } from "./fonts";
 
 /** Preview zoom: fit a whole page, fit the width, or a share of real size. */
 type PreviewZoom = "fit-page" | "fit-width" | "25" | "50" | "75" | "100";
@@ -46,7 +44,6 @@ export class ReportExportModal extends Modal {
 	meta: ReportMeta;
 
 	private report: Report | null = null;
-	private fontStyle: HTMLStyleElement | null = null;
 	private previewEl!: HTMLElement;
 	private statusEl!: HTMLElement;
 	private exportButton: ButtonComponent | null = null;
@@ -87,7 +84,7 @@ export class ReportExportModal extends Modal {
 		const optionsPane = layout.createDiv({ cls: "pdf-report-options" });
 		this.renderOptions(optionsPane);
 
-		this.fontStyle = injectReportFonts();
+		registerReportFonts();
 		try {
 			await loadReportFonts(this.options.font);
 			this.report = await Report.build(this.plugin, this.file, (message) => {
@@ -321,9 +318,8 @@ export class ReportExportModal extends Modal {
 
 		try {
 			this.statusEl.setText("Loading preview…");
-			await ensureWorker(this.plugin);
 			// pdf.js takes ownership of the buffer, so give it a copy
-			const doc = await pdfjsLib.getDocument({ data: bytes.slice() }).promise;
+			const doc = await openPdf(bytes.slice());
 			if (generation !== this.generation || this.closed) {
 				void doc.destroy();
 				return;
@@ -389,7 +385,7 @@ export class ReportExportModal extends Modal {
 				cls: "pdf-report-preview-page",
 			});
 			canvas.dataset.page = String(i);
-			canvas.setCssProps({ width: `${width}px`, height: `${height}px` });
+			canvas.setCssProps({ "--page-width": `${width}px`, "--page-height": `${height}px` });
 			this.previewCanvases.push(canvas);
 			this.previewObserver.observe(canvas);
 		}
@@ -412,7 +408,7 @@ export class ReportExportModal extends Modal {
 			canvas.width = Math.floor(viewport.width);
 			canvas.height = Math.floor(viewport.height);
 			canvas.setCssProps({
-				height: `${Math.round((width * base.height) / base.width)}px`,
+				"--page-height": `${Math.round((width * base.height) / base.width)}px`,
 			});
 			const context = canvas.getContext("2d");
 			if (context) {
@@ -432,7 +428,7 @@ export class ReportExportModal extends Modal {
 		const data = this.pdfBytes.buffer.slice(
 			this.pdfBytes.byteOffset,
 			this.pdfBytes.byteOffset + this.pdfBytes.byteLength,
-		) as ArrayBuffer;
+		);
 		try {
 			const existing = this.app.vault.getAbstractFileByPath(path);
 			let pdfFile: TFile;
@@ -486,8 +482,6 @@ export class ReportExportModal extends Modal {
 		this.clearPreview();
 		this.report?.destroy();
 		this.report = null;
-		this.fontStyle?.remove();
-		this.fontStyle = null;
 		this.pdfBytes = null;
 		this.contentEl.empty();
 	}

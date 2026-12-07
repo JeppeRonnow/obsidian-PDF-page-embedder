@@ -1,5 +1,5 @@
 import { App, Modal, Notice, Setting, TFile } from "obsidian";
-import { PDFDocumentProxy } from "pdfjs-dist";
+import { PDFDocumentProxy } from "./pdfjs";
 import type PDFPageEmbedderPlugin from "./main";
 import { getPdf } from "./pdf-loader";
 import { EmbedOptions, normalizeWidth } from "./utils";
@@ -95,7 +95,7 @@ export class PagePickerModal extends Modal {
 			const cell = grid.createDiv({ cls: "pdf-page-picker-cell" });
 			cell.dataset.page = String(page);
 			const canvas = cell.createEl("canvas", { cls: "pdf-page-picker-thumb" });
-			canvas.setCssProps({ "aspect-ratio": aspect });
+			canvas.setCssProps({ "--thumb-aspect": aspect });
 			this.canvases.push(canvas);
 			cell.createDiv({ cls: "pdf-page-picker-label", text: String(page) });
 			cell.addEventListener("click", (event) =>

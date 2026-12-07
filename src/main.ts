@@ -15,16 +15,15 @@ import {
 import { registerCommands } from "./commands";
 import { PDFPageRenderer, parsePDFPageBlock } from "./renderer";
 import { PDFCache } from "./pdf-cache";
-import { resetWorker } from "./pdf-loader";
 import { addPdfHeaderAction } from "./pdf-view-insert";
 import { ReportExportModal } from "./export/report-modal";
 import { updateEmbedsAfterRename } from "./rename-update";
+import { unregisterReportFonts } from "./export/fonts";
 
 export default class PDFPageEmbedderPlugin extends Plugin {
 	settings: PDFPageEmbedderSettings;
 	pdfCache: PDFCache;
 	events: Events;
-	workerBlobUrl: string | null = null;
 	/** Last markdown leaf the user was in; target for "insert current page". */
 	lastMarkdownLeaf: WorkspaceLeaf | null = null;
 	/** Header buttons added to PDF views, removed on unload. */
@@ -113,7 +112,7 @@ export default class PDFPageEmbedderPlugin extends Plugin {
 		const parsed = parsePDFPageBlock(source);
 
 		if (!parsed) {
-			el.createEl("div", {
+			el.createDiv({
 				cls: "pdf-page-embed-error",
 				text: "Invalid pdf-page block format. Use: filename.pdf#page or file: / page: format",
 			});
@@ -129,7 +128,7 @@ export default class PDFPageEmbedderPlugin extends Plugin {
 		);
 
 		if (!file) {
-			el.createEl("div", {
+			el.createDiv({
 				cls: "pdf-page-embed-error",
 				text: `PDF file not found: ${filename}`,
 			});
@@ -137,7 +136,7 @@ export default class PDFPageEmbedderPlugin extends Plugin {
 		}
 
 		if (file.extension !== "pdf") {
-			el.createEl("div", {
+			el.createDiv({
 				cls: "pdf-page-embed-error",
 				text: `File is not a PDF: ${filename}`,
 			});
@@ -173,14 +172,7 @@ export default class PDFPageEmbedderPlugin extends Plugin {
 		if (this.pdfCache) {
 			this.pdfCache.clear();
 		}
-
-		// Revoke worker blob URL and reset global workerSrc so it gets
-		// re-initialized properly if the plugin is reloaded without an app restart.
-		if (this.workerBlobUrl) {
-			URL.revokeObjectURL(this.workerBlobUrl);
-			this.workerBlobUrl = null;
-		}
-		resetWorker();
+		unregisterReportFonts();
 	}
 
 	async loadSettings() {
