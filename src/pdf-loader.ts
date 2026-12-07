@@ -2,44 +2,25 @@ import { TFile } from "obsidian";
 import * as pdfjsLib from "pdfjs-dist";
 import { PDFDocumentProxy } from "pdfjs-dist";
 import type PDFPageEmbedderPlugin from "./main";
-
-let workerInit: Promise<void> | null = null;
+import workerSource from "pdf-worker-source";
 
 /**
- * Load the bundled PDF.js worker from the plugin folder (once).
- * No network fallback: the worker ships with the plugin.
+ * Start the PDF.js worker from the copy bundled into main.js (once).
+ * Obsidian installs only main.js, manifest.json and styles.css, so the
+ * worker can't be a separate file.
  */
 export function ensureWorker(plugin: PDFPageEmbedderPlugin): Promise<void> {
-	if (pdfjsLib.GlobalWorkerOptions.workerSrc) return Promise.resolve();
-	if (!workerInit) {
-		workerInit = (async () => {
-			const workerPath = `${plugin.manifest.dir ?? ""}/pdf.worker.min.js`;
-			let workerContent: string;
-			try {
-				workerContent = await plugin.app.vault.adapter.read(workerPath);
-			} catch {
-				throw new Error(
-					"pdf.worker.min.js missing from plugin folder. Reinstall the plugin.",
-				);
-			}
-			const blob = new Blob([workerContent], {
-				type: "application/javascript",
-			});
-			const blobUrl = URL.createObjectURL(blob);
-			plugin.workerBlobUrl = blobUrl;
-			pdfjsLib.GlobalWorkerOptions.workerSrc = blobUrl;
-		})().catch((error) => {
-			// Allow a retry on the next call
-			workerInit = null;
-			throw error;
-		});
+	if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
+		const blob = new Blob([workerSource], { type: "application/javascript" });
+		const blobUrl = URL.createObjectURL(blob);
+		plugin.workerBlobUrl = blobUrl;
+		pdfjsLib.GlobalWorkerOptions.workerSrc = blobUrl;
 	}
-	return workerInit;
+	return Promise.resolve();
 }
 
 /** Reset worker state (called on plugin unload). */
 export function resetWorker() {
-	workerInit = null;
 	pdfjsLib.GlobalWorkerOptions.workerSrc = "";
 }
 
