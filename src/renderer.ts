@@ -7,14 +7,15 @@ import {
 	MenuItem,
 	Notice,
 	Events,
-	Editor,
-	DataAdapter,
 } from "obsidian";
 import { PDFCache } from "./pdf-cache";
 import { PDFPageEmbedderSettings } from "./settings";
 import * as pdfjsLib from "pdfjs-dist";
-import { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
+import { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
 import PDFPageEmbedderPlugin from "./main";
+import { getPdf, getPageText } from "./pdf-loader";
+import { replacePageInBlock } from "./embed-blocks";
+import { editEmbedSource } from "./source-edit";
 
 export class PDFPageRenderer extends MarkdownRenderChild {
 	file: TFile;
@@ -32,6 +33,12 @@ export class PDFPageRenderer extends MarkdownRenderChild {
 	renderTask: RenderTask | null = null;
 	canvas: HTMLCanvasElement | null = null;
 	settingsChangeHandler: (() => void) | null = null;
+	/** Invisible, selectable text over the canvas (pdf.js text layer). */
+	private textLayerTask: ReturnType<typeof pdfjsLib.renderTextLayer> | null = null;
+	private textLayerResize: ResizeObserver | null = null;
+	/** Resolves once the first render has finished or failed (used by export). */
+	ready: Promise<void>;
+	private resolveReady: () => void = () => {};
 
 	constructor(
 		containerEl: HTMLElement,
@@ -61,57 +68,29 @@ export class PDFPageRenderer extends MarkdownRenderChild {
 		this.width = width;
 		this.rotation = rotation;
 		this.alignment = alignment;
+		this.ready = new Promise((resolve) => {
+			this.resolveReady = resolve;
+		});
 	}
 
 	onload() {
-		void this.loadPdf();
+		this.plugin.activeRenderers.add(this);
+		this.containerEl.dataset.pdfFile = this.file.name;
+		this.containerEl.dataset.pdfPage = String(this.pageNumber);
+		void this.loadPdf().finally(() => this.resolveReady());
 	}
 
 	async loadPdf() {
-			// Register settings change listener
-			this.settingsChangeHandler = () => {
-				void this.reloadPage();
-			};
+		// Register settings change listener
+		this.settingsChangeHandler = () => {
+			void this.reloadPage();
+		};
 
 		this.events.on("settings-changed", this.settingsChangeHandler);
 
 		try {
-			// Set up PDF.js worker (load from plugin directory)
-			if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
-				try {
-					const adapter = (this.app.vault as unknown as { adapter: DataAdapter }).adapter;
-					const workerPath = `${this.manifestDir}/pdf.worker.min.js`;
-					console.debug(
-						"[PDF.js] Attempting to load worker from:",
-						workerPath,
-					);
-
-					const workerContent = await adapter.read(workerPath);
-					const blob = new Blob([workerContent], {
-						type: "application/javascript",
-					});
-					const blobUrl = URL.createObjectURL(blob);
-					this.plugin.workerBlobUrl = blobUrl;
-					pdfjsLib.GlobalWorkerOptions.workerSrc = blobUrl;
-					console.debug("[PDF.js] Worker loaded from local file");
-				} catch (error) {
-					console.warn(
-						"[PDF.js] Failed to load local worker:",
-						error,
-					);
-					// Fallback: use CDN as last resort
-					pdfjsLib.GlobalWorkerOptions.workerSrc =
-						"https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
-					console.debug("[PDF.js] Using CDN worker as fallback");
-				}
-			}
-
-			// Use cache to get PDF document
-			const pdf = await this.pdfCache.get(this.file.path, async () => {
-				const arrayBuffer = await this.app.vault.readBinary(this.file);
-				const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
-				return await loadingTask.promise;
-			});
+			// Load (cached) PDF document; worker is set up on first use
+			const pdf = await getPdf(this.plugin, this.file);
 
 			const totalPages = pdf.numPages;
 
@@ -143,6 +122,8 @@ export class PDFPageRenderer extends MarkdownRenderChild {
 				}
 				this.renderTask = null;
 			}
+
+			this.clearTextLayer();
 
 			// Zero out old canvas to free GPU/memory before removing from DOM
 			if (this.canvas) {
@@ -206,6 +187,8 @@ export class PDFPageRenderer extends MarkdownRenderChild {
 				}
 
 				canvasWrapper.addEventListener("dblclick", () => {
+					// Double-clicking a word selects it; don't also open the PDF
+					if (this.getSelectedText()) return;
 					void this.app.workspace.openLinkText(
 						`${this.file.path}#page=${this.pageNumber}`,
 						"",
@@ -269,6 +252,16 @@ export class PDFPageRenderer extends MarkdownRenderChild {
 				}
 			}
 
+			// Selectable text on top of the canvas
+			if (this.settings.selectableText) {
+				try {
+					await this.renderTextLayer(page, canvasWrapper);
+				} catch (error) {
+					// The page image is fine without it
+					console.warn("[PDF embed] Text layer failed:", this.file.path, error);
+				}
+			}
+
 			// Clean up the page object immediately after rendering
 			page.cleanup();
 
@@ -301,7 +294,62 @@ export class PDFPageRenderer extends MarkdownRenderChild {
 		}
 	}
 
+	/**
+	 * Lay pdf.js's invisible text spans over the canvas so text can be
+	 * selected and copied. The layer is sized in PDF points times
+	 * --scale-factor, which follows the canvas's on-screen width.
+	 */
+	private async renderTextLayer(page: PDFPageProxy, wrapper: HTMLElement) {
+		const viewport = page.getViewport({ scale: 1, rotation: this.rotation });
+		const layer = wrapper.createDiv({ cls: "textLayer pdf-page-text-layer" });
+
+		const updateScale = () => {
+			const width = this.canvas?.clientWidth ?? 0;
+			wrapper.setCssProps({ "--scale-factor": String(width / viewport.width) });
+		};
+		updateScale();
+		this.textLayerResize = new ResizeObserver(updateScale);
+		if (this.canvas) this.textLayerResize.observe(this.canvas);
+
+		// Keep the editor from jumping into the code block source when a
+		// selection starts here (live preview)
+		layer.addEventListener("mousedown", (event) => event.stopPropagation());
+
+		const textContent = await page.getTextContent();
+		this.textLayerTask = pdfjsLib.renderTextLayer({
+			textContentSource: textContent,
+			container: layer,
+			viewport,
+			textDivs: [],
+		});
+		await this.textLayerTask.promise;
+	}
+
+	private clearTextLayer() {
+		this.textLayerResize?.disconnect();
+		this.textLayerResize = null;
+		try {
+			this.textLayerTask?.cancel();
+		} catch {
+			// Already finished
+		}
+		this.textLayerTask = null;
+	}
+
+	/** Text the user has selected inside this embed, if any. */
+	private getSelectedText(): string {
+		const selection = window.getSelection();
+		if (!selection || selection.isCollapsed) return "";
+		const node = selection.anchorNode;
+		if (!node || !this.containerEl.contains(node)) return "";
+		return selection.toString().trim();
+	}
+
 	onunload() {
+		this.clearTextLayer();
+		this.plugin.activeRenderers.delete(this);
+		this.resolveReady();
+
 		// Unregister settings change listener
 		if (this.settingsChangeHandler) {
 			this.events.off("settings-changed", this.settingsChangeHandler);
@@ -347,11 +395,7 @@ export class PDFPageRenderer extends MarkdownRenderChild {
 	async reloadPage() {
 		try {
 			// Use cache to get PDF document (should be cached already)
-			const pdf = await this.pdfCache.get(this.file.path, async () => {
-				const arrayBuffer = await this.app.vault.readBinary(this.file);
-				const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
-				return await loadingTask.promise;
-			});
+			const pdf = await getPdf(this.plugin, this.file);
 
 			try {
 				// Re-render the page with updated settings
@@ -377,6 +421,21 @@ export class PDFPageRenderer extends MarkdownRenderChild {
 
 	async showContextMenu(event: MouseEvent) {
 		const menu = new Menu();
+
+		// Selected text first, since our menu replaces the native one
+		const selectedText = this.getSelectedText();
+		if (selectedText) {
+			menu.addItem((item: MenuItem) => {
+				item.setTitle("Copy selected text")
+					.setIcon("copy")
+					.onClick(() => {
+						void navigator.clipboard
+							.writeText(selectedText)
+							.then(() => new Notice("Selected text copied"));
+					});
+			});
+			menu.addSeparator();
+		}
 		const totalPages = await this.getTotalPages();
 
 		if (this.pageNumber > 1) {
@@ -479,79 +538,32 @@ export class PDFPageRenderer extends MarkdownRenderChild {
 	}
 
 	async copyPageAsText() {
-		let pdf: PDFDocumentProxy | null = null;
-
 		try {
-			pdf = await this.pdfCache.get(this.file.path, async () => {
-				const arrayBuffer = await this.app.vault.readBinary(this.file);
-				const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
-				return await loadingTask.promise;
-			});
-
-			const page = await pdf.getPage(this.pageNumber);
-			const textContent = await page.getTextContent();
-			const text = textContent.items
-				.map((item) => {
-					if (!("str" in item)) return "";
-					return `${item.str}${item.hasEOL ? "\n" : " "}`;
-				})
-				.join("")
-				.replace(/[ \t]+\n/g, "\n")
-				.trim();
-
+			const text = await getPageText(this.plugin, this.file, this.pageNumber);
 			if (!text) {
 				new Notice("No text found on this PDF page");
 				return;
 			}
-
 			await navigator.clipboard.writeText(text);
 			new Notice(`Text from page ${this.pageNumber} copied to clipboard`);
 		} catch (error) {
 			console.error("Error copying page text:", error);
-			const errorMessage =
-				error instanceof Error ? error.message : "Unknown error";
+			const errorMessage = error instanceof Error ? error.message : "Unknown error";
 			new Notice(`Failed to copy text: ${errorMessage}`);
-		} finally {
-			if (pdf) {
-				this.pdfCache.release(this.file.path);
-			}
 		}
 	}
 
 	deleteEmbed() {
-		// Get the section info for this code block from the post-processor context
-		const sectionInfo = this.ctx.getSectionInfo(this.containerEl);
-		if (!sectionInfo) {
-			new Notice("Could not locate embed in source to delete");
-			return;
-		}
-
-		// Get the active editor - we need it to modify the source
-		const activeEditor = (this.app.workspace as unknown as { activeEditor: { editor: Editor } }).activeEditor;
-		const editor = activeEditor?.editor;
-		if (!editor) {
-			new Notice("No active editor found to delete embed");
-			return;
-		}
-
-		const { lineStart, lineEnd } = sectionInfo;
-
-		// We want to delete the whole block including the start and end lines
-		// and possibly the newline after it to avoid leaving a blank line.
-		const from = { line: lineStart, ch: 0 };
-		const to = { line: lineEnd + 1, ch: 0 }; // Go to the start of the next line to delete the newline
-
-		editor.replaceRange("", from, to);
-		new Notice("PDF embed deleted");
+		void editEmbedSource(this.app, this.ctx, this.containerEl, () => "").then(
+			(ok) => {
+				if (ok) new Notice("PDF embed deleted");
+			},
+		);
 	}
 
 	async getTotalPages(): Promise<number> {
 		try {
-			const pdf = await this.pdfCache.get(this.file.path, async () => {
-				const arrayBuffer = await this.app.vault.readBinary(this.file);
-				const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
-				return await loadingTask.promise;
-			});
+			const pdf = await getPdf(this.plugin, this.file);
 			const total = pdf.numPages;
 			// Release the extra refCount from get() — we only needed to read numPages
 			this.pdfCache.release(this.file.path);
@@ -562,52 +574,13 @@ export class PDFPageRenderer extends MarkdownRenderChild {
 	}
 
 	changePageInSource(newPage: number) {
-		// Get the section info for this code block from the post-processor context
-		const sectionInfo = this.ctx.getSectionInfo(this.containerEl);
-		if (!sectionInfo) {
-			new Notice("Could not locate embed in source to change page");
-			return;
-		}
-
-		// Get the active editor - we need it to modify the source
-		const activeEditor = (this.app.workspace as unknown as { activeEditor: { editor: Editor } }).activeEditor;
-		const editor = activeEditor?.editor;
-		if (!editor) {
-			new Notice("No active editor found to update page");
-			return;
-		}
-
-		const { lineStart, lineEnd } = sectionInfo;
-
-		// Read all lines of the code block from the editor
-		const lines: string[] = [];
-		for (let i = lineStart; i <= lineEnd; i++) {
-			lines.push(editor.getLine(i));
-		}
-		const blockContent = lines.join("\n");
-
-		// Replace the page number in the block content
-		// Handle simple format: filename.pdf#5 or filename.pdf#5|width:100%
-		let updatedContent = blockContent.replace(
-			/^(.+\.pdf)#\d+(.*)$/im,
-			`$1#${newPage}$2`,
-		);
-
-		// Handle multi-line format: page: 5
-		updatedContent = updatedContent.replace(
-			/^(page:\s*)\d+$/im,
-			`$1${newPage}`,
-		);
-
-		// Replace the lines in the editor
-		if (updatedContent !== blockContent) {
-			const from = { line: lineStart, ch: 0 };
-			const lastLineLength = editor.getLine(lineEnd).length;
-			const to = { line: lineEnd, ch: lastLineLength };
-			editor.replaceRange(updatedContent, from, to);
-		} else {
-			new Notice("Could not find page number to update in embed");
-		}
+		void editEmbedSource(this.app, this.ctx, this.containerEl, (lines) => {
+			const updated = replacePageInBlock(lines.join("\n"), newPage);
+			if (updated === null) {
+				new Notice("Could not find page number to update in embed");
+			}
+			return updated;
+		});
 	}
 
 	private getRenderScale(): number {

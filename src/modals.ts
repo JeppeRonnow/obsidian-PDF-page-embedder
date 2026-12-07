@@ -1,4 +1,5 @@
 import { App, SuggestModal, TFile, Modal, Setting, Notice } from "obsidian";
+import { parsePageSpec } from "./embed-blocks";
 
 export class PDFSelectorModal extends SuggestModal<TFile> {
 	onSelectCallback: (file: TFile) => void;
@@ -40,175 +41,76 @@ export class PDFSelectorModal extends SuggestModal<TFile> {
 	}
 }
 
+/**
+ * Ask for a list of pages like "1-5, 8, 12-" (12- means to the last page).
+ */
 export class PageRangeModal extends Modal {
 	file: TFile;
 	pageCount: number;
-	onSubmit: (startPage: number, endPage: number) => void;
-	startPageInput = "";
-	endPageInput = "";
+	onSubmit: (pages: number[]) => void;
+	onPickVisually?: () => void;
+	specInput = "";
 
 	constructor(
 		app: App,
 		file: TFile,
 		pageCount: number,
-		onSubmit: (startPage: number, endPage: number) => void,
+		onSubmit: (pages: number[]) => void,
+		onPickVisually?: () => void,
 	) {
 		super(app);
 		this.file = file;
 		this.pageCount = pageCount;
 		this.onSubmit = onSubmit;
+		this.onPickVisually = onPickVisually;
 	}
 
 	onOpen() {
 		const { contentEl } = this;
 
 		contentEl.empty();
-		contentEl.createEl("h2", { text: "Select page range" });
+		this.titleEl.setText("Select pages");
 		contentEl.createEl("p", {
 			text: `PDF: ${this.file.name} (${this.pageCount} pages)`,
 			cls: "pdf-info",
 		});
 
 		new Setting(contentEl)
-			.setName("Start page")
-			.setDesc(`First page to embed (1-${this.pageCount})`)
-			.addText((text) =>
-				text
-					.setPlaceholder("1")
-					.setValue(this.startPageInput)
-					.onChange((value) => {
-						this.startPageInput = value;
-					})
-					.inputEl.addEventListener("keydown", (e) => {
-						if (e.key === "Enter") {
-							e.preventDefault();
-							this.handleSubmit();
-						}
-					}),
-			);
-
-		new Setting(contentEl)
-			.setName("End page")
-			.setDesc(`Last page to embed (1-${this.pageCount})`)
-			.addText((text) =>
-				text
-					.setPlaceholder(String(this.pageCount))
-					.setValue(this.endPageInput)
-					.onChange((value) => {
-						this.endPageInput = value;
-					})
-					.inputEl.addEventListener("keydown", (e) => {
-						if (e.key === "Enter") {
-							e.preventDefault();
-							this.handleSubmit();
-						}
-					}),
-			);
-
-		new Setting(contentEl)
-			.addButton((btn) =>
-				btn
-					.setButtonText("Insert")
-					.setCta()
-					.onClick(() => {
-						this.handleSubmit();
-					}),
-			)
-			.addButton((btn) =>
-				btn.setButtonText("Cancel").onClick(() => {
-					this.close();
-				}),
-			);
-	}
-
-	handleSubmit() {
-		const start = parseInt(this.startPageInput, 10);
-		const end = parseInt(this.endPageInput, 10);
-
-		if (isNaN(start) || start < 1) {
-			new Notice("Please enter a valid start page number");
-			return;
-		}
-
-		if (isNaN(end) || end < 1) {
-			new Notice("Please enter a valid end page number");
-			return;
-		}
-
-		if (start < 1 || start > this.pageCount) {
-			new Notice(`Start page must be between 1 and ${this.pageCount}`);
-			return;
-		}
-
-		if (end < 1 || end > this.pageCount) {
-			new Notice(`End page must be between 1 and ${this.pageCount}`);
-			return;
-		}
-
-		if (start > end) {
-			new Notice("Start page must be less than or equal to end page");
-			return;
-		}
-
-		this.close();
-		this.onSubmit(start, end);
-	}
-
-	onClose() {
-		const { contentEl } = this;
-		contentEl.empty();
-	}
-}
-
-export class StartPageModal extends Modal {
-	file: TFile;
-	pageCount: number;
-	onSubmit: (startPage: number) => void;
-	startPageInput = "";
-
-	constructor(
-		app: App,
-		file: TFile,
-		pageCount: number,
-		onSubmit: (startPage: number) => void,
-	) {
-		super(app);
-		this.file = file;
-		this.pageCount = pageCount;
-		this.onSubmit = onSubmit;
-	}
-
-	onOpen() {
-		const { contentEl } = this;
-
-		contentEl.empty();
-		contentEl.createEl("h2", { text: "Select starting page" });
-		contentEl.createEl("p", {
-			text: `PDF: ${this.file.name} (${this.pageCount} pages)`,
-			cls: "pdf-info",
-		});
-
-		new Setting(contentEl)
-			.setName("Start from page")
+			.setName("Pages")
 			.setDesc(
-				`First page to embed (1-${this.pageCount}). Will embed from this page to the end.`,
+				`For example 1-5, 8, 12- (12- means page 12 to the end, ${this.pageCount}).`,
 			)
-			.addText((text) =>
-				text
-					.setPlaceholder("1")
-					.setValue(this.startPageInput)
+			.addText((text) => {
+				text.setPlaceholder(`1-${this.pageCount}`)
+					.setValue(this.specInput)
 					.onChange((value) => {
-						this.startPageInput = value;
-					})
-					.inputEl.addEventListener("keydown", (e) => {
-						if (e.key === "Enter") {
-							e.preventDefault();
-							this.handleSubmit();
-						}
-					}),
-			);
+						this.specInput = value;
+					});
+				text.inputEl.addEventListener("keydown", (e) => {
+					if (e.key === "Enter") {
+						e.preventDefault();
+						this.handleSubmit();
+					}
+				});
+				window.setTimeout(() => text.inputEl.focus(), 0);
+			});
 
-		new Setting(contentEl)
+		const buttons = new Setting(contentEl);
+		if (this.onPickVisually) {
+			const pick = this.onPickVisually;
+			buttons.addButton((btn) =>
+				btn.setButtonText("Pick visually…").onClick(() => {
+					this.close();
+					pick();
+				}),
+			);
+		}
+		buttons
+			.addButton((btn) =>
+				btn.setButtonText("Cancel").onClick(() => {
+					this.close();
+				}),
+			)
 			.addButton((btn) =>
 				btn
 					.setButtonText("Insert")
@@ -216,29 +118,18 @@ export class StartPageModal extends Modal {
 					.onClick(() => {
 						this.handleSubmit();
 					}),
-			)
-			.addButton((btn) =>
-				btn.setButtonText("Cancel").onClick(() => {
-					this.close();
-				}),
 			);
 	}
 
 	handleSubmit() {
-		const start = parseInt(this.startPageInput, 10);
-
-		if (isNaN(start) || start < 1) {
-			new Notice("Please enter a valid page number");
+		const spec = this.specInput.trim() || `1-${this.pageCount}`;
+		const result = parsePageSpec(spec, this.pageCount);
+		if ("error" in result) {
+			new Notice(result.error);
 			return;
 		}
-
-		if (start < 1 || start > this.pageCount) {
-			new Notice(`Start page must be between 1 and ${this.pageCount}`);
-			return;
-		}
-
 		this.close();
-		this.onSubmit(start);
+		this.onSubmit(result.pages);
 	}
 
 	onClose() {
@@ -251,6 +142,7 @@ export class SinglePageModal extends Modal {
 	file: TFile;
 	pageCount: number;
 	onSubmit: (page: number) => void;
+	onPickVisually?: () => void;
 	pageInput = "";
 
 	constructor(
@@ -258,11 +150,13 @@ export class SinglePageModal extends Modal {
 		file: TFile,
 		pageCount: number,
 		onSubmit: (page: number) => void,
+		onPickVisually?: () => void,
 	) {
 		super(app);
 		this.file = file;
 		this.pageCount = pageCount;
 		this.onSubmit = onSubmit;
+		this.onPickVisually = onPickVisually;
 	}
 
 	onOpen() {
@@ -307,6 +201,16 @@ export class SinglePageModal extends Modal {
 					this.close();
 				}),
 			);
+
+		if (this.onPickVisually) {
+			const pick = this.onPickVisually;
+			new Setting(contentEl).addButton((btn) =>
+				btn.setButtonText("Pick visually…").onClick(() => {
+					this.close();
+					pick();
+				}),
+			);
+		}
 	}
 
 	handleSubmit() {
@@ -324,76 +228,6 @@ export class SinglePageModal extends Modal {
 
 		this.close();
 		this.onSubmit(page);
-	}
-
-	onClose() {
-		const { contentEl } = this;
-		contentEl.empty();
-	}
-}
-
-export class OldFilenameModal extends Modal {
-	onSubmit: (oldFilename: string) => void;
-	filenameInput = "";
-
-	constructor(app: App, onSubmit: (oldFilename: string) => void) {
-		super(app);
-		this.onSubmit = onSubmit;
-	}
-
-	onOpen() {
-		const { contentEl } = this;
-
-		contentEl.empty();
-		contentEl.createEl("h2", { text: "Replace PDF filename" });
-		contentEl.createEl("p", {
-			text: "Enter the old or broken PDF filename to replace (e.g., 'example.pdf')",
-		});
-
-		new Setting(contentEl)
-			.setName("Old filename")
-			.setDesc("The filename that needs to be replaced")
-			.addText((text) =>
-				text
-					.setPlaceholder("Example.pdf")
-					.setValue(this.filenameInput)
-					.onChange((value) => {
-						this.filenameInput = value;
-					})
-					.inputEl.addEventListener("keydown", (e) => {
-						if (e.key === "Enter") {
-							e.preventDefault();
-							this.handleSubmit();
-						}
-					}),
-			);
-
-		new Setting(contentEl)
-			.addButton((btn) =>
-				btn
-					.setButtonText("Next")
-					.setCta()
-					.onClick(() => {
-						this.handleSubmit();
-					}),
-			)
-			.addButton((btn) =>
-				btn.setButtonText("Cancel").onClick(() => {
-					this.close();
-				}),
-			);
-	}
-
-	handleSubmit() {
-		const filename = this.filenameInput.trim();
-
-		if (!filename) {
-			new Notice("Please enter a filename");
-			return;
-		}
-
-		this.close();
-		this.onSubmit(filename);
 	}
 
 	onClose() {
