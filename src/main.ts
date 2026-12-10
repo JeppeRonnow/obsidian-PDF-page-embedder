@@ -19,6 +19,7 @@ import { addPdfHeaderAction } from "./pdf-view-insert";
 import { ReportExportModal } from "./export/report-modal";
 import { updateEmbedsAfterRename } from "./rename-update";
 import { unregisterReportFonts } from "./export/fonts";
+import { EmbedSearch } from "./embed-search";
 
 export default class PDFPageEmbedderPlugin extends Plugin {
 	settings: PDFPageEmbedderSettings;
@@ -30,6 +31,8 @@ export default class PDFPageEmbedderPlugin extends Plugin {
 	headerActionEls: HTMLElement[] = [];
 	/** Every mounted page embed; the report export waits on these. */
 	activeRenderers = new Set<PDFPageRenderer>();
+	/** Ctrl+F matches inside embedded pages (editing mode). */
+	embedSearch: EmbedSearch;
 
 	async onload() {
 		await this.loadSettings();
@@ -39,6 +42,9 @@ export default class PDFPageEmbedderPlugin extends Plugin {
 
 		// Initialize event emitter for settings changes
 		this.events = new Events();
+
+		this.embedSearch = new EmbedSearch(this);
+		this.embedSearch.register();
 
 		// Add settings tab
 		this.addSettingTab(new PDFPageEmbedderSettingTab(this.app, this));
@@ -173,6 +179,7 @@ export default class PDFPageEmbedderPlugin extends Plugin {
 			this.pdfCache.clear();
 		}
 		unregisterReportFonts();
+		this.embedSearch?.unload();
 	}
 
 	async loadSettings() {

@@ -61,6 +61,10 @@ Run **Export note as report PDF** or right-click a note → **Export as report P
 
 Choose a Modern (Libertinus), Classic LaTeX (Latin Modern) or Charter font. `\newpage` on its own line starts a new page, and so does `---` unless you turn that off. The PDF is saved next to the note as `Note name.pdf`. Math, code blocks, tables and all PDF page embeds (including native `![[file.pdf#page=N]]` embeds) are included.
 
+### Find text in embedded pages
+
+Press Ctrl/Cmd + F as usual. In reading view, Obsidian's search finds text inside embedded pages directly. In editing mode, a row under the search bar shows how many matches are in embedded PDF pages; use its arrows to jump between them. Matches are highlighted on the page (needs **Selectable text** turned on).
+
 ### Right-click menu
 
 Right-click an embedded page for previous/next page, copy as image, copy text, open in a new tab, or delete the embed. These work in live preview, reading view, and split panes.
