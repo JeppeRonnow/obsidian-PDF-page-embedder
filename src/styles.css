@@ -647,6 +647,9 @@ html.pdf-report-printing-html body.pdf-report-printing {
 
 .pdf-page-canvas-wrapper {
 	position: relative;
+	/* Keep the text layer's z-index inside the embed, so it can't cover
+	   Obsidian's buttons (like "Edit this block" in live preview) */
+	isolation: isolate;
 	display: inline-block;
 	width: var(--pdf-embed-width, 100%);
 }
@@ -676,6 +679,11 @@ html.pdf-report-printing-html body.pdf-report-printing {
 	margin-bottom: 3px;
 	font-size: 0.9em;
 	color: var(--text-muted);
+}
+
+/* Live preview's "Edit this block" button sits above the page */
+.cm-embed-block:has(.pdf-page-embed-container) > .edit-block-button {
+	z-index: 3;
 }
 
 .pdf-page-text-layer {
@@ -750,4 +758,52 @@ html.pdf-report-printing-html body.pdf-report-printing {
 /* The report export prints the page image only */
 .pdf-report-root .pdf-page-text-layer {
 	display: none;
+}
+
+/* ------------------------------------------------------------------ */
+/* Ctrl+F: matches inside embedded PDF pages (editing mode)            */
+/* ------------------------------------------------------------------ */
+.pdf-embed-search-row {
+	display: flex;
+	align-items: center;
+	gap: var(--size-4-2);
+	width: 100%;
+	max-width: var(--file-line-width);
+	margin: 0 auto;
+	padding: 0 var(--size-4-2);
+	font-size: var(--font-ui-small);
+	color: var(--text-muted);
+}
+
+.pdf-embed-search-row.mod-no-match {
+	color: var(--text-faint);
+}
+
+.pdf-embed-search-icon {
+	display: flex;
+	--icon-size: var(--icon-s);
+}
+
+.pdf-embed-search-count {
+	flex-grow: 1;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.pdf-embed-search-buttons {
+	display: flex;
+	gap: var(--size-4-1);
+}
+
+.pdf-embed-search-row.mod-no-match .pdf-embed-search-buttons {
+	display: none;
+}
+
+::highlight(pdf-embed-search) {
+	background-color: rgba(255, 208, 0, 0.35);
+}
+
+::highlight(pdf-embed-search-current) {
+	background-color: rgba(255, 140, 0, 0.6);
 }

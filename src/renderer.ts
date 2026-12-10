@@ -41,6 +41,8 @@ export class PDFPageRenderer extends MarkdownRenderChild {
 	/** Invisible, selectable text over the canvas (pdf.js text layer). */
 	private textLayerTask: TextLayerTask | null = null;
 	private textLayerResize: ResizeObserver | null = null;
+	/** The rendered text layer, searched by the embed search. */
+	textLayerEl: HTMLElement | null = null;
 	/** Resolves once the first render has finished or failed (used by export). */
 	ready: Promise<void>;
 	private resolveReady: () => void = () => {};
@@ -287,9 +289,17 @@ export class PDFPageRenderer extends MarkdownRenderChild {
 			viewport,
 		});
 		await this.textLayerTask.promise;
+		this.textLayerEl = layer;
+		this.plugin.embedSearch.onTextLayerReady(this);
+	}
+
+	/** First line of this embed's block in the note, if Obsidian knows it. */
+	sourceLine(): number | null {
+		return this.ctx.getSectionInfo(this.containerEl)?.lineStart ?? null;
 	}
 
 	private clearTextLayer() {
+		this.textLayerEl = null;
 		this.textLayerResize?.disconnect();
 		this.textLayerResize = null;
 		try {
